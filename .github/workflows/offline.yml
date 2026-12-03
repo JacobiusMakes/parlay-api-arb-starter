@@ -1,0 +1,18 @@
+name: Offline starter checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: python -I -S arb_screener.py --example
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest -v
