@@ -1,142 +1,163 @@
 #!/usr/bin/env python3
-"""ParlayAPI arbitrage screener: find guaranteed-profit cross-book opportunities.
+"""Rehearse with fictional data, run one keyed scan, or poll selected sports."""
 
-Hits ParlayAPI's pre-computed arbitrage endpoint every minute across MLB,
-NBA, NFL, NHL, soccer, and UFC. Prints any arb above the configured
-profit threshold to stdout, optionally posts to a Discord webhook.
-
-Get a free API key at https://parlay-api.com/signup (1,000 reqs/month,
-no credit card). Or upgrade to Pro for $99/mo + WebSocket for sub-second
-edge alerts.
-
-Usage:
-    pip install -r requirements.txt
-    PARLAY_API_KEY=your_key python arb_screener.py
-
-Optional:
-    PARLAY_API_KEY=your_key \\
-    DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/... \\
-    MIN_PROFIT_PCT=0.005 \\
-    POLL_INTERVAL_SECONDS=60 \\
-    SPORTS=baseball_mlb,basketball_nba,icehockey_nhl,americanfootball_nfl,mma_mixed_martial_arts,soccer_epl \\
-    python arb_screener.py
-"""
 from __future__ import annotations
 
+import argparse
 import asyncio
-import json
+import math
 import os
 import sys
 from datetime import datetime, timezone
 
-import httpx
-
-
-BASE_URL = os.environ.get("PARLAY_API_URL", "https://parlay-api.com")
-API_KEY = os.environ.get("PARLAY_API_KEY", "")
-DISCORD_WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "")
-MIN_PROFIT_PCT = float(os.environ.get("MIN_PROFIT_PCT", "0.005"))  # 0.5% default
-POLL_INTERVAL = int(os.environ.get("POLL_INTERVAL_SECONDS", "60"))
-SPORTS = [s.strip() for s in os.environ.get(
-    "SPORTS",
-    "baseball_mlb,basketball_nba,americanfootball_nfl,icehockey_nhl,"
-    "mma_mixed_martial_arts,soccer_epl"
-).split(",") if s.strip()]
+DEFAULT_SPORTS = ("baseball_mlb,basketball_nba,icehockey_nhl,"
+                  "americanfootball_nfl,mma_mixed_martial_arts,soccer_epl")
 
 
 def _fmt_arb(sport_key: str, arb: dict) -> str:
-    """Render an arb opportunity as a human-readable line."""
-    profit = float(arb.get("profit_pct", 0)) * 100
-    home = arb.get("home_team", "?")
-    away = arb.get("away_team", "?")
-    legs = arb.get("legs", []) or arb.get("bets", [])
-    leg_lines = []
-    for leg in legs:
-        book = leg.get("book") or leg.get("bookmaker", {}).get("title", "?")
-        outcome = leg.get("outcome") or leg.get("name", "?")
-        price = leg.get("price") or leg.get("american_odds", "?")
-        stake_pct = float(leg.get("stake_pct", 0)) * 100 if leg.get("stake_pct") else None
-        if stake_pct is not None:
-            leg_lines.append(f"    {book}: {outcome} @ {price}  ({stake_pct:.1f}% stake)")
-        else:
-            leg_lines.append(f"    {book}: {outcome} @ {price}")
-    leg_text = "\n".join(leg_lines)
-    return (
-        f"\n[{sport_key}] {away} @ {home}\n"
-        f"  Profit: {profit:.2f}%\n"
-        f"{leg_text}"
-    )
+    profit = arb["profit_pct"]
+    if type(profit) not in (int, float) or not math.isfinite(profit):
+        raise ValueError("Invalid profit_pct")
+    lines = [f"[{sport_key}] {arb['away_team']} @ {arb['home_team']}",
+             f"  Modelled return: {profit:.2f}%"]
+    scope = [str(arb[k]) for k in ("market", "player", "line") if arb.get(k) is not None]
+    if scope:
+        lines.append("  " + " / ".join(scope))
+    if "side_a" in arb or "side_b" in arb:
+        sides = [arb["side_a"], arb["side_b"]]
+        if "side_c" in arb:
+            sides.append(arb["side_c"])
+        for side in sides:
+            book, label, odds = side["bookmaker"], side["bet"], side["odds"]
+            if not (isinstance(book, str) and book.strip() and isinstance(label, str) and label.strip()
+                    and type(odds) in (int, float) and math.isfinite(odds) and abs(odds) >= 100):
+                raise ValueError("Incomplete outcome side")
+            lines.append(f"    {book}: {label} @ {odds:+g}")
+    else:
+        legs = arb.get("legs") or arb.get("bets")
+        if not isinstance(legs, list) or len(legs) < 2:
+            raise ValueError("Expected outcome legs")
+        for leg in legs:
+            book = leg.get("book") or leg.get("bookmaker")
+            if isinstance(book, dict):
+                book = book.get("title")
+            name = leg.get("outcome") or leg.get("name")
+            price = leg.get("price") or leg.get("american_odds")
+            if not (book and name and price):
+                raise ValueError("Incomplete outcome leg")
+            allocation = leg.get("stake_pct")
+            split = f" ({allocation * 100:.1f}% stake)" if type(allocation) in (int, float) else ""
+            lines.append(f"    {book}: {name} @ {price}{split}")
+    if arb.get("is_exchange_anchored"):
+        lines.append("  Includes an exchange quote. Check available size.")
+    return "\n".join(lines)
 
 
-async def _post_discord(client: httpx.AsyncClient, content: str):
-    if not DISCORD_WEBHOOK:
-        return
+def example():
+    fixture = {
+        "home_team": "Harbor Owls", "away_team": "Valley Foxes",
+        "market": "player_points", "player": "J. Vale", "line": 17.5,
+        "profit_pct": 2.5,
+        "side_a": {"bookmaker": "North", "bet": "over", "odds": 105},
+        "side_b": {"bookmaker": "South", "bet": "under", "odds": 105},
+    }
+    print("Fictional rehearsal. These teams, books and prices are invented.")
+    print(_fmt_arb("basketball_nba", fixture))
+
+
+async def scan_sport(api, sport, min_percent):
+    """Return complete messages on success, including an empty list for zero candidates."""
+    import httpx
+
     try:
-        await client.post(DISCORD_WEBHOOK, json={"content": content[:1900]})
-    except Exception as e:
-        print(f"  discord post failed: {e}", file=sys.stderr)
+        resp = await api.get(f"/v1/sports/{sport}/arbitrage", params={"minProfit": min_percent})
+        resp.raise_for_status()
+        rows = resp.json()
+        if not isinstance(rows, list):
+            raise ValueError("Expected a list")
+        return [_fmt_arb(sport, row) for row in rows]
+    except httpx.HTTPStatusError as err:
+        # The status alone does not identify which plan, credit or access rule applied.
+        print(f"{sport}: HTTP {err.response.status_code}. Candidate count unknown.", file=sys.stderr)
+        if err.response.status_code in (401, 402, 403, 429):
+            raise
+    except (httpx.RequestError, ValueError, TypeError, KeyError, AttributeError):
+        print(f"{sport}: request or response failed. Candidate count unknown.", file=sys.stderr)
+    return None
 
 
-async def scan_sport(client: httpx.AsyncClient, sport_key: str) -> int:
-    """Hit /v1/sports/{sport_key}/arbitrage. Print and return arb count."""
+async def _post_discord(client, url, content):
+    import httpx
+
     try:
-        r = await client.get(
-            f"/v1/sports/{sport_key}/arbitrage",
-            params={"min_profit": MIN_PROFIT_PCT},
-        )
-        if r.status_code == 401:
-            print("Invalid PARLAY_API_KEY. Get one free at https://parlay-api.com/signup", file=sys.stderr)
-            sys.exit(1)
-        if r.status_code == 402:
-            print("Out of credits. Upgrade at https://parlay-api.com/pricing", file=sys.stderr)
-            return 0
-        r.raise_for_status()
-        arbs = r.json() or []
-    except httpx.HTTPError as e:
-        print(f"  {sport_key}: error {e}", file=sys.stderr)
-        return 0
-    if not arbs:
-        return 0
-    msgs = []
-    for arb in arbs:
-        msg = _fmt_arb(sport_key, arb)
-        print(msg)
-        msgs.append(msg)
-    if msgs and DISCORD_WEBHOOK:
-        await _post_discord(client, "\n".join(msgs))
-    return len(arbs)
+        resp = await client.post(url, json={"content": content[:1900], "allowed_mentions": {"parse": []}})
+        resp.raise_for_status()
+    except httpx.HTTPError:
+        print("Discord notification failed.", file=sys.stderr)
 
 
-async def main_loop():
-    if not API_KEY:
-        print("ERROR: PARLAY_API_KEY env var required.", file=sys.stderr)
-        print("Get a free key at https://parlay-api.com/signup", file=sys.stderr)
-        sys.exit(1)
-    print(f"ParlayAPI arb screener starting")
-    print(f"  Sports: {', '.join(SPORTS)}")
-    print(f"  Min profit: {MIN_PROFIT_PCT*100:.2f}%")
-    print(f"  Poll interval: {POLL_INTERVAL}s")
-    print(f"  Discord webhook: {'configured' if DISCORD_WEBHOOK else 'off'}")
-    print()
-    async with httpx.AsyncClient(
-        base_url=BASE_URL,
-        headers={"X-API-Key": API_KEY, "User-Agent": "parlay-api-arb-starter/0.1"},
-        timeout=15.0,
-    ) as client:
-        while True:
-            ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            tasks = [scan_sport(client, s) for s in SPORTS]
-            results = await asyncio.gather(*tasks)
-            total = sum(results)
-            print(f"[{ts}] scanned {len(SPORTS)} sports, {total} arb(s) found")
-            try:
-                await asyncio.sleep(POLL_INTERVAL)
-            except asyncio.CancelledError:
-                return
+async def main_loop(once=False):
+    import httpx
+
+    key = os.environ.get("PARLAY_API_KEY", "").strip()
+    if not key:
+        print("Set PARLAY_API_KEY for an account request, or run --example.", file=sys.stderr)
+        return 1
+    try:
+        fraction = float(os.environ.get("MIN_PROFIT_PCT", "0.005"))
+        min_percent = 100 * fraction
+        interval = int(os.environ.get("POLL_INTERVAL_SECONDS", "60"))
+        if not math.isfinite(min_percent) or min_percent < 0 or interval < 1:
+            raise ValueError()
+    except ValueError:
+        print("Check MIN_PROFIT_PCT and POLL_INTERVAL_SECONDS.", file=sys.stderr)
+        return 1
+    sports = list(dict.fromkeys(s.strip() for s in os.environ.get("SPORTS", DEFAULT_SPORTS).split(",") if s.strip()))
+    if not sports:
+        print("Choose at least one sport with SPORTS.", file=sys.stderr)
+        return 1
+    webhook = "" if once else os.environ.get("DISCORD_WEBHOOK_URL", "")
+    base_url = os.environ.get("PARLAY_API_URL", "https://parlay-api.com")
+    async with httpx.AsyncClient(base_url=base_url, headers={"X-API-Key": key, "User-Agent": "parlay-api-arb-starter"}, timeout=15.0) as api:
+        async with httpx.AsyncClient(timeout=15.0) as notifications:
+            while True:
+                # Stop scheduling new calls when an access, budget or rate refusal arrives.
+                failed = 0
+                total = 0
+                for sport in sports:
+                    try:
+                        messages = await scan_sport(api, sport, min_percent)
+                    except httpx.HTTPStatusError:
+                        return 1
+                    if messages is None:
+                        failed += 1
+                        continue
+                    total += len(messages)
+                    for msg in messages:
+                        print(msg)
+                    if webhook and messages:
+                        await _post_discord(notifications, webhook, "\n".join(messages))
+                ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                print(f"[{ts}] {len(sports)-failed} successful sport request(s), {total} candidate(s) in successful responses, {failed} failed.")
+                if once:
+                    return int(bool(failed))
+                await asyncio.sleep(interval)
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main_loop())
-    except KeyboardInterrupt:
-        print("\ninterrupted")
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--example", action="store_true", help="Print a fictional result without network access or dependencies.")
+    mode.add_argument("--once", action="store_true", help="Scan the configured sports once and print locally.")
+    args = parser.parse_args()
+    if args.example:
+        example()
+    else:
+        try:
+            sys.exit(asyncio.run(main_loop(args.once)))
+        except ModuleNotFoundError as err:
+            if err.name != "httpx":
+                raise
+            sys.exit("Install the network client with python3 -m pip install -r requirements.txt.")
+        except KeyboardInterrupt:
+            print("Interrupted.")
