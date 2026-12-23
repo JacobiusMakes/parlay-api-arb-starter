@@ -1,5 +1,13 @@
 # ParlayAPI arbitrage research starter
 
+**ParlayAPI account:** Free 1,000 credits a month, no card. Starter is $5 a month for 20,000 credits ([all plans](https://parlay-api.com/pricing)).
+
+**First command**, from a clone, no key needed (fictional prices):
+
+```sh
+python3 arb_screener.py --example
+```
+
 Inspect the bookmaker, selection and quoted price behind a cross-book candidate. Start with a fictional basketball example, then choose whether to run an account-backed scan for your own project.
 
 ## Rehearse one candidate
