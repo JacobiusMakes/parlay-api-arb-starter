@@ -41,7 +41,7 @@ SPORTS=basketball_nba python arb_screener.py --once
 
 This sends one GET to `/v1/sports/basketball_nba/arbitrage` with the key in a header. It costs 10 credits, and the Free plan includes this route ([plans and credit costs](https://parlay-api.com/pricing)). The last line shows how many credits you have left.
 
-A scan can find nothing: `0 candidate(s)` is a successful answer. A sport with no games answers that the call is free. If the API refuses the call, for example because the key is wrong or the credits are used up, the program prints the API's own message and stops. One-shot output stays in your terminal.
+A scan can find nothing: `0 candidate(s)` is a successful answer. A call for a sport with no games for a day or more is usually free, and the answer then says so. If the API refuses the call, for example because the key is wrong or the credits are used up, the program prints the API's own message and stops. One-shot output stays in your terminal.
 
 ## Continuous scans
 

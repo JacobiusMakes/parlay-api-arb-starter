@@ -72,8 +72,13 @@ class StarterTest(unittest.TestCase):
         arb["game_date"] = "2026-12-25"
         arb["side_a"]["age_seconds"] = 74.0
         text = starter._fmt_arb("basketball_nba", arb)
-        self.assertIn("Foxes @ Owls (2026-12-25)", text)
+        self.assertIn("Foxes @ Owls (2026-12-25, UTC date)", text)
         self.assertIn("North: over @ +105 (seen 74 s ago)", text)
+        # An evening game in the US is already the next day in UTC: show the time and the zone.
+        arb["game_date"], arb["commence_time"] = "2026-12-26", "2026-12-26T03:30:00Z"
+        self.assertIn("Foxes @ Owls (2026-12-26 03:30 UTC)", starter._fmt_arb("basketball_nba", arb))
+        arb["commence_time"] = "2026-12-25T22:30:00-05:00"
+        self.assertIn("(2026-12-26 03:30 UTC)", starter._fmt_arb("basketball_nba", arb))
 
     def run_scan(self, status=200, rows=None, once=True, headers=None):
         calls = []

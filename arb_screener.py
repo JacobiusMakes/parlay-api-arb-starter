@@ -14,12 +14,22 @@ DEFAULT_SPORTS = ("basketball_ncaab,basketball_nba,icehockey_nhl,"
                   "americanfootball_nfl,mma_mixed_martial_arts,soccer_epl")
 
 
+def _start_text(arb):
+    """The start time with its zone. A bare date is the UTC one, a day late for US evening games."""
+    try:
+        start = datetime.fromisoformat(arb["commence_time"].replace("Z", "+00:00"))
+        if start.tzinfo is not None:
+            return f" ({start.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC)"
+    except (KeyError, ValueError, TypeError, AttributeError):
+        pass
+    return f" ({arb['game_date']}, UTC date)" if arb.get("game_date") else ""
+
+
 def _fmt_arb(sport_key: str, arb: dict) -> str:
     profit = arb["profit_pct"]
     if type(profit) not in (int, float) or not math.isfinite(profit):
         raise ValueError("Invalid profit_pct")
-    date = f" ({arb['game_date']})" if arb.get("game_date") else ""
-    lines = [f"[{sport_key}] {arb['away_team']} @ {arb['home_team']}{date}",
+    lines = [f"[{sport_key}] {arb['away_team']} @ {arb['home_team']}{_start_text(arb)}",
              f"  Modelled return: {profit:.2f}%"]
     scope = [str(arb[k]) for k in ("market", "player", "line") if arb.get(k) is not None]
     if scope:
