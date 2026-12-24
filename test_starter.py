@@ -46,6 +46,14 @@ class StarterTest(unittest.TestCase):
         self.assertIn("North: Owls +1.5 @ +105", text)
         self.assertIn("South: Foxes -1.5 @ +105", text)
 
+    def test_three_way_names_the_teams(self):
+        arb = sample()
+        arb["side_a"]["bet"], arb["side_b"]["bet"] = "home", "draw"
+        arb["side_c"] = {"bookmaker": "East", "bet": "away", "odds": 340}
+        text = starter._fmt_arb("soccer_epl", arb)
+        for line in ("North: Owls @ +105", "South: draw @ +105", "East: Foxes @ +340"):
+            self.assertIn(line, text)
+
     def run_scan(self, status=200, rows=None, once=True):
         calls = []
         def handler(request):
