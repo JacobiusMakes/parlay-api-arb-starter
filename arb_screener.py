@@ -28,10 +28,14 @@ def _fmt_arb(sport_key: str, arb: dict) -> str:
         if "side_c" in arb:
             sides.append(arb["side_c"])
         for side in sides:
-            book, label, odds = side["bookmaker"], side["bet"], side["odds"]
+            # Game lines name the team in "selection"; "bet" is only over or under there.
+            book, label, odds = side["bookmaker"], side.get("selection") or side["bet"], side["odds"]
             if not (isinstance(book, str) and book.strip() and isinstance(label, str) and label.strip()
                     and type(odds) in (int, float) and math.isfinite(odds) and abs(odds) >= 100):
                 raise ValueError("Incomplete outcome side")
+            point = side.get("point")
+            if type(point) in (int, float):
+                label = f"{label} {point:+g}"
             lines.append(f"    {book}: {label} @ {odds:+g}")
     else:
         legs = arb.get("legs") or arb.get("bets")

@@ -34,6 +34,18 @@ class StarterTest(unittest.TestCase):
                        {"book": "East", "name": "away", "price": 120}]
         self.assertIn("50.0% stake", starter._fmt_arb("basketball_nba", arb))
 
+    def test_game_line_names_team_and_spread_number(self):
+        arb = sample()
+        arb["side_a"].update(selection="Owls")
+        arb["side_b"].update(selection="Foxes")
+        text = starter._fmt_arb("basketball_nba", arb)
+        self.assertIn("North: Owls @ +105", text)
+        self.assertIn("South: Foxes @ +105", text)
+        arb["side_a"]["point"], arb["side_b"]["point"] = 1.5, -1.5
+        text = starter._fmt_arb("icehockey_nhl", arb)
+        self.assertIn("North: Owls +1.5 @ +105", text)
+        self.assertIn("South: Foxes -1.5 @ +105", text)
+
     def run_scan(self, status=200, rows=None, once=True):
         calls = []
         def handler(request):
