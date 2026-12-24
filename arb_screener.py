@@ -10,7 +10,7 @@ import os
 import sys
 from datetime import datetime, timezone
 
-DEFAULT_SPORTS = ("baseball_mlb,basketball_nba,icehockey_nhl,"
+DEFAULT_SPORTS = ("basketball_ncaab,basketball_nba,icehockey_nhl,"
                   "americanfootball_nfl,mma_mixed_martial_arts,soccer_epl")
 
 
@@ -18,7 +18,8 @@ def _fmt_arb(sport_key: str, arb: dict) -> str:
     profit = arb["profit_pct"]
     if type(profit) not in (int, float) or not math.isfinite(profit):
         raise ValueError("Invalid profit_pct")
-    lines = [f"[{sport_key}] {arb['away_team']} @ {arb['home_team']}",
+    date = f" ({arb['game_date']})" if arb.get("game_date") else ""
+    lines = [f"[{sport_key}] {arb['away_team']} @ {arb['home_team']}{date}",
              f"  Modelled return: {profit:.2f}%"]
     scope = [str(arb[k]) for k in ("market", "player", "line") if arb.get(k) is not None]
     if scope:
@@ -38,7 +39,9 @@ def _fmt_arb(sport_key: str, arb: dict) -> str:
             point = side.get("point")
             if type(point) in (int, float):
                 label = f"{label} {point:+g}"
-            lines.append(f"    {book}: {label} @ {odds:+g}")
+            age = side.get("age_seconds")
+            seen = f" (seen {age:.0f} s ago)" if type(age) in (int, float) else ""
+            lines.append(f"    {book}: {label} @ {odds:+g}{seen}")
     else:
         legs = arb.get("legs") or arb.get("bets")
         if not isinstance(legs, list) or len(legs) < 2:
@@ -71,7 +74,22 @@ def example():
     print(_fmt_arb("basketball_nba", fixture))
 
 
-async def scan_sport(api, sport, min_percent):
+def _refusal_text(response, key):
+    """The API's own error code and message, on one short line, never with the key."""
+    try:
+        detail = response.json()["detail"]
+        if isinstance(detail, dict):
+            text = f"{detail.get('error', '')}: {detail.get('message', '')}"
+        else:
+            text = str(detail)
+    except (ValueError, TypeError, KeyError):
+        return ""
+    if key:
+        text = text.replace(key, "[key]")
+    return "".join(c for c in " ".join(text.split()) if c.isprintable())[:600]
+
+
+async def scan_sport(api, sport, min_percent, account=None):
     """Return complete messages on success, including an empty list for zero candidates."""
     import httpx
 
@@ -81,10 +99,17 @@ async def scan_sport(api, sport, min_percent):
         rows = resp.json()
         if not isinstance(rows, list):
             raise ValueError("Expected a list")
+        if resp.headers.get("x-charge-note"):
+            print(f"{sport}: {resp.headers['x-charge-note']}")
+        if account is not None and resp.headers.get("x-requests-remaining", "").isdigit():
+            account["remaining"] = int(resp.headers["x-requests-remaining"])
         return [_fmt_arb(sport, row) for row in rows]
     except httpx.HTTPStatusError as err:
-        # The status alone does not identify which plan, credit or access rule applied.
+        # The status alone does not identify which plan, credit or access rule applied: print the API's words.
         print(f"{sport}: HTTP {err.response.status_code}. Candidate count unknown.", file=sys.stderr)
+        why = _refusal_text(err.response, api.headers.get("x-api-key"))
+        if why:
+            print(f"  {why}", file=sys.stderr)
         if err.response.status_code in (401, 402, 403, 429):
             raise
     except (httpx.RequestError, ValueError, TypeError, KeyError, AttributeError):
@@ -107,7 +132,8 @@ async def main_loop(once=False):
 
     key = os.environ.get("PARLAY_API_KEY", "").strip()
     if not key:
-        print("Set PARLAY_API_KEY for an account request, or run --example.", file=sys.stderr)
+        print("Set PARLAY_API_KEY for an account request (free key: https://parlay-api.com/signup), "
+              "or run --example.", file=sys.stderr)
         return 1
     try:
         fraction = float(os.environ.get("MIN_PROFIT_PCT", "0.005"))
@@ -124,6 +150,10 @@ async def main_loop(once=False):
         return 1
     webhook = "" if once else os.environ.get("DISCORD_WEBHOOK_URL", "")
     base_url = os.environ.get("PARLAY_API_URL", "https://parlay-api.com")
+    if not once:
+        print(f"Polling {len(sports)} sport(s) every {interval} s, 10 credits per sport with games. "
+              "The Free plan has 1,000 credits a month. Ctrl-C stops.", flush=True)
+    account = {}
     async with httpx.AsyncClient(base_url=base_url, headers={"X-API-Key": key, "User-Agent": "parlay-api-arb-starter"}, timeout=15.0) as api:
         async with httpx.AsyncClient(timeout=15.0) as notifications:
             while True:
@@ -132,7 +162,7 @@ async def main_loop(once=False):
                 total = 0
                 for sport in sports:
                     try:
-                        messages = await scan_sport(api, sport, min_percent)
+                        messages = await scan_sport(api, sport, min_percent, account)
                     except httpx.HTTPStatusError:
                         return 1
                     if messages is None:
@@ -144,7 +174,9 @@ async def main_loop(once=False):
                     if webhook and messages:
                         await _post_discord(notifications, webhook, "\n".join(messages))
                 ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                print(f"[{ts}] {len(sports)-failed} successful sport request(s), {total} candidate(s) in successful responses, {failed} failed.")
+                print(f"[{ts}] {len(sports)-failed} successful sport request(s), {total} candidate(s) in successful responses, {failed} failed."
+                      + (f" {account['remaining']:,} credits left." if "remaining" in account else ""),
+                      flush=True)
                 if once:
                     return int(bool(failed))
                 await asyncio.sleep(interval)

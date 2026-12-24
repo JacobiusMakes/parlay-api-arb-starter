@@ -24,21 +24,32 @@ For a real candidate, check the event, player, line, period and settlement rules
 
 ## Run one private request
 
-Use Python 3.10 or newer. Install the network dependency with `python3 -m pip install -r requirements.txt`. [Set up your own ParlayAPI key](https://parlay-api.com/signup?utm_source=github&utm_medium=starter&utm_campaign=arb_first_scan&utm_content=readme) and provide it in your local environment as `PARLAY_API_KEY`. Check [current plan access and credit rules](https://parlay-api.com/pricing) for the arbitrage route before running it.
+You need Python 3.9 or newer and your own ParlayAPI key ([free sign-up](https://parlay-api.com/signup?utm_source=github&utm_medium=starter&utm_campaign=arb_first_scan&utm_content=readme)). From the repository directory, in macOS or Linux (bash or zsh):
 
 ```sh
-SPORTS=basketball_nba python3 arb_screener.py --once
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+read -rs PARLAY_API_KEY && export PARLAY_API_KEY
 ```
 
-This sends one GET to `/v1/sports/basketball_nba/arbitrage`. An empty list is a successful zero-candidate scan. An HTTP refusal or unreadable response leaves the count unknown. One-shot output stays in your terminal.
+The last line waits for you: paste the key and press Enter. It is not shown and does not go into your shell history. Then run one scan:
+
+```sh
+SPORTS=basketball_nba python arb_screener.py --once
+```
+
+This sends one GET to `/v1/sports/basketball_nba/arbitrage` with the key in a header. It costs 10 credits, and the Free plan includes this route ([plans and credit costs](https://parlay-api.com/pricing)). The last line shows how many credits you have left.
+
+A scan can find nothing: `0 candidate(s)` is a successful answer. A sport with no games answers that the call is free. If the API refuses the call, for example because the key is wrong or the credits are used up, the program prints the API's own message and stops. One-shot output stays in your terminal.
 
 ## Continuous scans
 
-Run `python3 arb_screener.py` with your key set to poll. The defaults select MLB, NBA, NHL, NFL, MMA and the English Premier League. Each pass makes one request per selected sport. Six sports at one pass per minute is about 8,640 requests per day before allowing for request time. Multiply the request count by the applicable route cost when budgeting.
+Run `python arb_screener.py` with your key set to poll. The defaults select college basketball, NBA, NHL, NFL, MMA and the English Premier League. Each pass makes one request per selected sport, 10 credits for each sport with games. The Free plan's 1,000 credits a month are 100 such requests: about 16 minutes of polling at the default interval if all six sports have games. The [sports list](https://parlay-api.com/v1/sports) gives every sport key and needs no account.
 
 | Variable | How it is used |
 | --- | --- |
-| `SPORTS` | Comma-separated full sport keys. |
+| `SPORTS` | Comma-separated full sport keys, such as `basketball_nba,baseball_mlb`. |
 | `MIN_PROFIT_PCT` | Fractional threshold. The default `0.005` sends `minProfit=0.5` in percentage points. |
 | `POLL_INTERVAL_SECONDS` | Seconds to wait after one pass. Default 60. |
 | `PARLAY_API_URL` | API origin, default `https://parlay-api.com`. Your key is sent to the configured origin. |

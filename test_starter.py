@@ -54,13 +54,34 @@ class StarterTest(unittest.TestCase):
         for line in ("North: Owls @ +105", "South: draw @ +105", "East: Foxes @ +340"):
             self.assertIn(line, text)
 
-    def run_scan(self, status=200, rows=None, once=True):
+    def test_refusal_says_why_without_the_key(self):
+        body = {"detail": {"error": "CREDIT_LIMIT_REACHED", "message": "No credits left for unit-only."}}
+        _, code, _, err = self.run_scan(403, body)
+        self.assertEqual(code, 1)
+        self.assertIn("CREDIT_LIMIT_REACHED: No credits left for [key].", err)
+        self.assertNotIn("unit-only", err)
+
+    def test_free_empty_answer_and_credits_left(self):
+        note = "No games for this sport right now, so this call is free."
+        _, _, out, _ = self.run_scan(rows=[], headers={"x-charge-note": note, "x-requests-remaining": "990"})
+        self.assertIn(f"basketball_nba: {note}", out)
+        self.assertIn("990 credits left.", out)
+
+    def test_date_and_price_age(self):
+        arb = sample()
+        arb["game_date"] = "2026-12-25"
+        arb["side_a"]["age_seconds"] = 74.0
+        text = starter._fmt_arb("basketball_nba", arb)
+        self.assertIn("Foxes @ Owls (2026-12-25)", text)
+        self.assertIn("North: over @ +105 (seen 74 s ago)", text)
+
+    def run_scan(self, status=200, rows=None, once=True, headers=None):
         calls = []
         def handler(request):
             calls.append(request)
             if request.method == "POST":
                 return httpx.Response(204)
-            return httpx.Response(status, json=rows)
+            return httpx.Response(status, json=rows, headers=headers)
         original = httpx.AsyncClient
         def client(**kwargs):
             return original(transport=httpx.MockTransport(handler), **kwargs)
